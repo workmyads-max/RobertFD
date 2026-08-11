@@ -401,7 +401,41 @@ Deno.serve(async (req) => {
               tradingDaySet.add(closeT.toISOString().split('T')[0]);
             }
           }
-          const computedTradingDays = tradingDaySet.size;
+          let computedTradingDays = tradingDaySet.size;
+          let computedTotalTrades = closedTrades.length;
+
+          // ── TRADING DAYS FALLBACK ──────────────────────────────────────────
+          // MT5 deal history endpoints intermittently return empty (API glitch,
+          // rate limit, group mismatch). When that happens, trading_days and
+          // total_trades would stay at 0 forever — blocking phase pass detection
+          // (which requires trading_days >= min_trading_days). Fall back to the
+          // persisted TradeRecord entities, which are the durable store of every
+          // deal successfully synced in prior cycles. This ensures the min-days
+          // gate can still be met even when the MT5 API has an off-cycle.
+          // Fall back to TradeRecord entities when MT5 deal history is empty OR
+          // returned deals but none had parseable close times (computedTradingDays
+          // still 0). This covers both intermittent API failures and malformed
+          // deal payloads, ensuring trading_days is never stuck at 0 when real
+          // trades exist.
+          if (computedTradingDays === 0) {
+            try {
+              const fallbackTrades = await base44.asServiceRole.entities.TradeRecord.filter({ account_id: acc.account_id });
+              const fallbackDaySet = new Set();
+              for (const t of fallbackTrades) {
+                if (t.close_time) {
+                  const dt = new Date(t.close_time);
+                  if (!isNaN(dt.getTime())) fallbackDaySet.add(dt.toISOString().split('T')[0]);
+                }
+              }
+              if (fallbackDaySet.size > 0) {
+                computedTradingDays = fallbackDaySet.size;
+                if (computedTotalTrades === 0) computedTotalTrades = fallbackTrades.length;
+                console.log(`[TRADING-DAYS-FALLBACK] ${acc.account_id}: recovered ${computedTradingDays} trading days from ${fallbackTrades.length} TradeRecords`);
+              }
+            } catch (fbErr) {
+              console.warn(`[TRADING-DAYS-FALLBACK] ${acc.account_id}: failed:`, fbErr.message);
+            }
+          }
 
           // ── DAILY RESET at 00:00 UTC (midnight UTC) — single canonical reset ──
           // Idempotent per UTC date. Uses BALANCE (not equity) as baseline — FTMO standard.
@@ -545,10 +579,10 @@ Deno.serve(async (req) => {
             equity,
             pnl: parseFloat((balance - accountSize).toFixed(2)),
             win_rate: parseFloat(winRate.toFixed(1)),
-            total_trades: closedTrades.length,
-            // AUTHORITATIVE: trading_days computed from actual closed deal dates (UTC).
-            // Only update if MT5 returned real deals; otherwise keep existing DB value.
-            ...(deals.length > 0 && { trading_days: computedTradingDays }),
+            total_trades: computedTotalTrades,
+            // AUTHORITATIVE: trading_days computed from actual closed deal dates (UTC),
+            // with TradeRecord fallback when MT5 deal history returns empty.
+            ...(computedTradingDays > 0 && { trading_days: computedTradingDays }),
             max_drawdown_used: persistentOverallDD,
             // Daily DD: permanent peak — Math.max with stored, never decreases within a day
             daily_drawdown_used: persistentDailyDD,
