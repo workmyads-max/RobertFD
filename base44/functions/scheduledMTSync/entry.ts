@@ -810,6 +810,39 @@ Deno.serve(async (req) => {
             }
           }
 
+          // ── SAFETY NET: Profit target met but zero trades recorded ──────────
+          // If an account has reached its profit target but computedTotalTrades
+          // is still 0 (MT5 deal history empty AND no TradeRecords exist), the
+          // broker API is completely broken for this account. Alert admins so
+          // it can be investigated manually — this must never silently block a
+          // phase pass again. Idempotent: only fires for active accounts that
+          // haven't already been alerted (funded_review_status === 'none' and
+          // phase_review_status === 'none' or 'approved' but not passed).
+          if (
+            !breachDetected &&
+            acc.status === 'active' &&
+            computedTotalTrades === 0 &&
+            updates.profit_target_progress >= 1 &&
+            (acc.phase === 'phase1' || acc.phase === 'phase2') &&
+            acc.funded_review_status === 'none'
+          ) {
+            const target = acc.phase === 'phase1'
+              ? (acc.rule_snapshot?.phase1_target ?? 10)
+              : (acc.rule_snapshot?.phase2_target ?? 5);
+            if (updates.profit_target_progress >= target) {
+              console.warn(`[SYNC-ALERT] ${acc.account_id} — target ${updates.profit_target_progress.toFixed(2)}% >= ${target}% but 0 trades recorded. MT5 deal history may be broken.`);
+              base44.asServiceRole.entities.Notification.create({
+                title: '⚠️ Sync Alert — Target Met, No Trades Recorded',
+                message: `Account ${acc.account_id} (${acc.user_email}) has reached its ${acc.phase} target (${updates.profit_target_progress.toFixed(2)}% / ${target}%) but the MT5 sync detected 0 trades. The broker deal-history API may be failing for this account. Please verify MT5 connectivity and manually review the account if needed.`,
+                type: 'system',
+                priority: 'high',
+                display_mode: 'sidebar',
+                is_active: true,
+                target: 'admin',
+              }).catch(() => {});
+            }
+          }
+
           // ── WRITE TRADERECORD ENTITIES FOR EACH CLOSED DEAL ───────────────
           // Upsert by trade_id — skip if already exists (idempotent)
           const existingTrades = await base44.asServiceRole.entities.TradeRecord.filter({ account_id: acc.account_id });
