@@ -9,6 +9,7 @@
  * On DD breach: disables account at broker level via PUT /accounts/{login}/disable
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
+import { ensureCertificate } from '../../shared/certificateUtils.ts';
 
 function genAccountId() {
   // Unique account_id: XFT-XXXXXXXX (8 random alphanumeric chars)
@@ -39,37 +40,6 @@ async function sendEmail(sr, to, type, data) {
     await sr.functions.invoke('emailService', { action: 'send_notification', to, type, data });
   } catch (e) {
     console.error('Email failed (non-blocking):', e.message);
-  }
-}
-
-/**
- * Idempotent certificate creation — never creates a duplicate for the same
- * account_id + type. Fetches the user's full_name for trader_name.
- */
-async function ensureCertificate(sr, { user_email, type, title, account_id, challenge_type, account_size }) {
-  try {
-    const existing = await sr.entities.Certificate.filter({ account_id, type });
-    if (existing.length > 0) return null; // already created — idempotent
-    let trader_name = user_email;
-    try {
-      const users = await sr.entities.User.filter({ email: user_email });
-      if (users[0]?.full_name) trader_name = users[0].full_name;
-    } catch { /* keep email fallback */ }
-    return await sr.entities.Certificate.create({
-      certificate_id: `XFT-CERT-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-      user_email,
-      trader_name,
-      type,
-      title,
-      account_id,
-      account_size: account_size || 0,
-      challenge_type: challenge_type || '',
-      issue_date: new Date().toISOString().split('T')[0],
-      is_verified: true,
-    });
-  } catch (e) {
-    console.error(`[ensureCertificate] ${type} for ${account_id} failed (non-blocking):`, e.message);
-    return null;
   }
 }
 

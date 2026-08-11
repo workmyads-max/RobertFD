@@ -30,6 +30,7 @@
  *   - Breach flags written once and NEVER overwritten
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
+import { ensureCertificate } from '../../shared/certificateUtils.ts';
 
 /**
  * Read DD limits from the account's rule_snapshot (written at purchase time).
@@ -807,6 +808,21 @@ Deno.serve(async (req) => {
                 type: 'payout', priority: 'high', display_mode: 'popup', is_active: true, target: 'challenge',
               }).catch(() => {});
               console.log(`[PHASE2-PASS] ${acc.account_id} → status=passed, funded_review_status=pending_review`);
+
+              // ── CERTIFICATE: Generate immediately at Phase 2 pass detection ──
+              // Previously this only happened at admin funded approval, causing
+              // certificates to go missing when approval was delayed or missed.
+              // ensureCertificate is idempotent — the approve_funded path will
+              // safely skip if already created here.
+              await ensureCertificate(base44.asServiceRole, {
+                user_email: acc.user_email,
+                type: 'phase2_passed',
+                title: 'Phase 2 Evaluation',
+                account_id: acc.account_id,
+                challenge_type: acc.challenge_type,
+                account_size: acc.account_size,
+              });
+              console.log(`[PHASE2-PASS] Certificate generated for ${acc.account_id}`);
             }
           }
 
