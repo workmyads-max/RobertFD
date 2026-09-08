@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, TrendingUp, Users, DollarSign, BarChart3 } from 'lucide-react';
 import LivePriceTicker from './LivePriceTicker';
-import DashboardPreview from './DashboardPreview';
+import HeroBullModel from './HeroBullModel';
 
 const stats = [
 { label: 'Traders worldwide', value: '9,500+', icon: Users },
@@ -68,9 +68,9 @@ export default function HeroSection({ heroImage }) {
             </div>
           </div>
 
-          {/* Right Content - Dashboard Preview */}
+          {/* Right Content - 3D Bull Model */}
           <div className="hidden lg:block">
-            <DashboardPreview />
+            <HeroBullModel />
           </div>
         </div>
       </div>
