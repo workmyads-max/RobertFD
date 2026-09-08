@@ -69,7 +69,7 @@ export default function HeroSection({ heroImage }) {
           </div>
 
           {/* Right Content - 3D Bull Model */}
-          <div className="hidden lg:block">
+          <div className="block lg:block">
             <HeroBullModel />
           </div>
         </div>
